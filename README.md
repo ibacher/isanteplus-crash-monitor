@@ -35,7 +35,7 @@ sudo systemctl start isanteplus-monitor
 
 ### Every minute (cron snapshots)
 - System: `free`, `top`, `vmstat`
-- JVM: GC utilization (`jstat -gcutil`), RSS, thread count
+- JVM: GC utilization (`jstat -gcutil`), RSS
 - MySQL: process list, InnoDB status
 - HTTP health probe (status code + response time)
 - **Metrics CSV**: one-line summary per minute for fast time-series scanning
@@ -72,6 +72,10 @@ Config file: `/etc/isanteplus-monitor.conf`
 | `MYSQL_USER` | `root` | MySQL user |
 | `MYSQL_PASSWORD` | (empty) | MySQL password |
 | `JAVA_HOME` | (unset) | Set if JDK tools not on PATH |
+| `OUTPUT_DIR` | `/var/log/isanteplus-monitor` | Directory for all output |
+| `OPENMRS_LOG` | `/usr/share/tomcat7/.OpenMRS/openmrs.log` | Path to OpenMRS log |
+| `MYSQL_DATABASE` | `openmrs` | MySQL database name |
+| `MYSQL_HOST` | `localhost` | MySQL host |
 
 ## File Layout
 
@@ -98,18 +102,12 @@ Config file: `/etc/isanteplus-monitor.conf`
 
 ## Housekeeping
 
-Both scripts automatically:
-- Compress snapshot directories older than 1 hour
-- Purge data older than `RETENTION_DAYS` (default: 7)
+The crash monitor compresses incident directories older than 1 hour and purges old data. The snapshot script compresses per-minute snapshot directories older than 1 hour and purges old date directories. Both respect `RETENTION_DAYS` (default: 7).
 
 ## Uninstall
 
 ```bash
-sudo systemctl stop isanteplus-monitor
-sudo systemctl disable isanteplus-monitor
-sudo rm -f /etc/systemd/system/isanteplus-monitor.service
-sudo rm -f /etc/cron.d/isanteplus-snapshot
-sudo rm -f /usr/local/bin/isanteplus-{monitor,snapshot,analyze}.sh
-sudo rm -f /etc/isanteplus-monitor.conf
-# Logs preserved at /var/log/isanteplus-monitor/ — delete manually if desired
+sudo ./uninstall.sh
 ```
+
+Log data is preserved at `/var/log/isanteplus-monitor/` — delete manually if desired.

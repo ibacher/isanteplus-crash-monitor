@@ -9,8 +9,7 @@ Restart=on-failure
 RestartSec=10
 NoNewPrivileges=yes
 ProtectHome=yes
-# Use 'full' instead of 'strict' — the monitor needs to call
-# systemctl restart tomcat7, which requires write access to systemd paths.
+# 'full' instead of 'strict' so systemctl restart tomcat7 succeeds
 ProtectSystem=full
 ReadWritePaths=/var/log/isanteplus-monitor /tmp
 

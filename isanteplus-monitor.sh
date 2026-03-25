@@ -89,10 +89,10 @@ collect_diagnostics() {
     fi
 
     # 2. System state
-    free -m > "${incident_dir}/memory.txt" 2>/dev/null || true
-    uptime > "${incident_dir}/uptime.txt" 2>/dev/null || true
-    vmstat 1 3 > "${incident_dir}/vmstat.txt" 2>/dev/null || true
-    df -h > "${incident_dir}/disk.txt" 2>/dev/null || true
+    free -m > "${incident_dir}/memory.txt" 2>&1 || echo "  Warning: free failed" >&2
+    uptime > "${incident_dir}/uptime.txt" 2>&1 || echo "  Warning: uptime failed" >&2
+    vmstat 1 3 > "${incident_dir}/vmstat.txt" 2>&1 || echo "  Warning: vmstat failed" >&2
+    df -h > "${incident_dir}/disk.txt" 2>&1 || echo "  Warning: df failed" >&2
     echo "  Captured system state"
 
     # 3. Process listing (CPU-sorted)
@@ -114,18 +114,29 @@ collect_diagnostics() {
     fi
 
     # 6. Active transactions and lock waits
-    mysql_cmd -e "SELECT * FROM information_schema.INNODB_TRX\G" > "${incident_dir}/active_trx.txt" 2>/dev/null || true
+    if mysql_cmd -e "SELECT * FROM information_schema.INNODB_TRX\G" > "${incident_dir}/active_trx.txt" 2>&1; then
+        echo "  Captured active transactions"
+    else
+        echo "  Warning: failed to capture active transactions" >&2
+    fi
     # INNODB_LOCK_WAITS exists in MySQL 5.x; data_lock_waits is MySQL 8.0+ only
-    mysql_cmd -e "SELECT * FROM information_schema.INNODB_LOCK_WAITS\G" > "${incident_dir}/lock_waits.txt" 2>/dev/null || true
+    if mysql_cmd -e "SELECT * FROM information_schema.INNODB_LOCK_WAITS\G" > "${incident_dir}/lock_waits.txt" 2>&1; then
+        echo "  Captured lock waits"
+    else
+        echo "  Warning: failed to capture lock waits (INNODB_LOCK_WAITS may not exist on MySQL 8.0+)" >&2
+    fi
 
     # 7. JVM diagnostics
     local tomcat_pid
     tomcat_pid=$(find_tomcat_pid)
     if [[ -n "$tomcat_pid" ]]; then
         # GC statistics (lightweight — reads from JVM shared memory)
-        jstat -gcutil "$tomcat_pid" > "${incident_dir}/gc_stats.txt" 2>/dev/null || true
-        jstat -gccapacity "$tomcat_pid" > "${incident_dir}/gc_capacity.txt" 2>/dev/null || true
-        echo "  Captured GC statistics for PID $tomcat_pid"
+        if jstat -gcutil "$tomcat_pid" > "${incident_dir}/gc_stats.txt" 2>&1; then
+            echo "  Captured GC statistics for PID $tomcat_pid"
+        else
+            echo "  Warning: jstat -gcutil failed for PID $tomcat_pid (is JAVA_HOME set?)" >&2
+        fi
+        jstat -gccapacity "$tomcat_pid" > "${incident_dir}/gc_capacity.txt" 2>&1 || true
 
         # Thread dump (much lighter than heap dump, shows deadlocks)
         if timeout 30 jstack "$tomcat_pid" > "${incident_dir}/threads.txt" 2>&1; then
@@ -136,7 +147,7 @@ collect_diagnostics() {
 
         # Heap dump (optional — produces large files, 1-2GB)
         if [[ "${ENABLE_HEAP_DUMP}" == "true" ]]; then
-            if jmap -dump:format=b,file="${incident_dir}/heap.hprof" "$tomcat_pid" 2>&1; then
+            if jmap -dump:format=b,file="${incident_dir}/heap.hprof" "$tomcat_pid" >/dev/null 2>&1; then
                 echo "  Captured heap dump for PID $tomcat_pid"
             else
                 echo "  Warning: jmap heap dump failed for PID $tomcat_pid" >&2
@@ -144,7 +155,11 @@ collect_diagnostics() {
         fi
 
         # Object histogram (lighter alternative to full heap dump)
-        timeout 60 jmap -histo "$tomcat_pid" | head -50 > "${incident_dir}/heap_histo.txt" 2>/dev/null || true
+        if timeout 60 jmap -histo "$tomcat_pid" 2>/dev/null | head -50 > "${incident_dir}/heap_histo.txt"; then
+            echo "  Captured heap histogram for PID $tomcat_pid"
+        else
+            echo "  Warning: jmap -histo failed for PID $tomcat_pid" >&2
+        fi
 
         # Process info from /proc
         if [[ -f "/proc/${tomcat_pid}/status" ]]; then
@@ -206,15 +221,25 @@ housekeeping() {
             for dir; do
                 base=$(basename "$dir")
                 parent=$(dirname "$dir")
-                tar czf "${parent}/${base}.tar.gz" -C "$parent" "$base" 2>/dev/null && rm -rf "$dir"
+                if tar czf "${parent}/${base}.tar.gz" -C "$parent" "$base" 2>&1; then
+                    rm -rf "$dir"
+                else
+                    echo "Warning: failed to compress $dir" >&2
+                fi
             done
-        ' _ {} + 2>/dev/null || true
+        ' _ {} + || echo "Warning: incident housekeeping find failed" >&2
 
     # Purge old compressed incidents
     find "${OUTPUT_DIR}/incidents" -name "*.tar.gz" -mtime "+${RETENTION_DAYS}" -delete 2>/dev/null || true
 
     # Purge old snapshot date directories
     find "${OUTPUT_DIR}/snapshots" -mindepth 1 -maxdepth 1 -type d -mtime "+${RETENTION_DAYS}" -exec rm -rf {} + 2>/dev/null || true
+
+    # Truncate cron log to last 1000 lines to prevent unbounded growth
+    local cron_log="${OUTPUT_DIR}/snapshot-cron.log"
+    if [[ -f "$cron_log" ]] && [[ $(wc -l < "$cron_log") -gt 1000 ]]; then
+        tail -500 "$cron_log" > "${cron_log}.tmp" && mv "${cron_log}.tmp" "$cron_log"
+    fi
 }
 
 main() {
@@ -248,10 +273,14 @@ main() {
 
             if [[ "$RESTART_TOMCAT" == "true" ]]; then
                 restart_tomcat
-                wait_for_new_pid "$old_pid" || true
+                if wait_for_new_pid "$old_pid"; then
+                    echo "$(date): Resuming monitoring"
+                else
+                    echo "$(date): WARNING: Tomcat did not restart. Resuming monitoring anyway."
+                fi
+            else
+                echo "$(date): Resuming monitoring"
             fi
-
-            echo "$(date): Resuming monitoring"
         fi
 
         housekeeping

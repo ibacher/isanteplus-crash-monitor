@@ -80,9 +80,12 @@ analyze_incident() {
             echo -e "${YELLOW}Incident is compressed. Extracting temporarily...${RESET}"
             local tmp
             tmp=$(mktemp -d)
-            tar xzf "${incident_path}.tar.gz" -C "$tmp" 2>/dev/null
+            trap 'rm -rf "'"$tmp"'"' EXIT
+            if ! tar xzf "${incident_path}.tar.gz" -C "$tmp"; then
+                echo -e "${RED}Error: failed to extract ${incident_path}.tar.gz${RESET}" >&2
+                return 1
+            fi
             incident_path="${tmp}/$(basename "$incident_path")"
-            trap "rm -rf '$tmp'" EXIT
         else
             echo -e "${RED}Incident not found: $incident_path${RESET}"
             return 1

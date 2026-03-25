@@ -9,6 +9,14 @@
 
 set -euo pipefail
 
+# Prevent overlapping runs (cron fires every minute; slow queries can cause overlap)
+LOCKFILE="/var/run/isanteplus-snapshot.lock"
+exec 200>"$LOCKFILE"
+if ! flock -n 200; then
+    echo "Warning: previous snapshot still running, skipping" >&2
+    exit 0
+fi
+
 CONFIG_FILE="${ISANTEPLUS_MONITOR_CONFIG:-/etc/isanteplus-monitor.conf}"
 
 # Defaults
@@ -128,9 +136,13 @@ find "${SNAP_BASE}" -mindepth 2 -maxdepth 2 -type d \
         for dir; do
             base=$(basename "$dir")
             parent=$(dirname "$dir")
-            tar czf "${parent}/${base}.tar.gz" -C "$parent" "$base" 2>/dev/null && rm -rf "$dir"
+            if tar czf "${parent}/${base}.tar.gz" -C "$parent" "$base" 2>&1; then
+                rm -rf "$dir"
+            else
+                echo "Warning: failed to compress $dir" >&2
+            fi
         done
-    ' _ {} + 2>/dev/null || true
+    ' _ {} + || echo "Warning: snapshot housekeeping find failed" >&2
 
 # Purge old date directories
 find "${SNAP_BASE}" -mindepth 1 -maxdepth 1 -type d -mtime "+${RETENTION_DAYS}" -exec rm -rf {} + 2>/dev/null || true
