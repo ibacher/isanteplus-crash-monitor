@@ -40,6 +40,11 @@ load_config() {
     else
         echo "Warning: config file $CONFIG_FILE not found, using defaults" >&2
     fi
+
+    # Add JAVA_HOME/bin to PATH if configured (for jstack, jstat, jmap)
+    if [[ -n "${JAVA_HOME:-}" && -d "${JAVA_HOME}/bin" ]]; then
+        export PATH="${JAVA_HOME}/bin:${PATH}"
+    fi
 }
 
 find_tomcat_pid() {
